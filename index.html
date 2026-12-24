@@ -2329,10 +2329,71 @@ document.addEventListener('keydown', e => {
 });
 
 /* =========================================================
- *  ⑰  启动
+ *  ⑯  启动（自动加载服务器上的 archive-backup.json）
  * ========================================================= */
-if (!location.hash) location.hash = '#/';
-render();
+async function loadServerData() {
+  try {
+    const res = await fetch('archive-backup.json', { cache: 'no-store' });
+    if (!res.ok) return false;
+    const data = await res.json();
+    if (!data || typeof data !== 'object') return false;
+
+    // extra：同 item.id 用 JSON 覆盖，不同都保留
+    if (Array.isArray(data.extra)) {
+      data.extra.forEach(x => {
+        if (!x || !x.item || !x.item.id) return;
+        const idx = extra.findIndex(e => e.item?.id === x.item.id);
+        if (idx >= 0) extra[idx] = x;
+        else extra.push(x);
+      });
+    }
+    // overrides
+    if (data.overrides && typeof data.overrides === 'object') {
+      Object.assign(overrides, data.overrides);
+    }
+    // highlights
+    if (data.highlights && typeof data.highlights === 'object') {
+      Object.keys(data.highlights).forEach(itemId => {
+        if (!Array.isArray(data.highlights[itemId])) return;
+        if (!highlights[itemId]) highlights[itemId] = [];
+        data.highlights[itemId].forEach(h => {
+          if (!h || !h.id) return;
+          const idx = highlights[itemId].findIndex(x => x.id === h.id);
+          if (idx >= 0) highlights[itemId][idx] = h;
+          else highlights[itemId].push(h);
+        });
+      });
+    }
+    // comments
+    if (data.comments && typeof data.comments === 'object') {
+      Object.keys(data.comments).forEach(itemId => {
+        if (!Array.isArray(data.comments[itemId])) return;
+        if (!comments[itemId]) comments[itemId] = [];
+        data.comments[itemId].forEach(c => {
+          if (!c || !c.id) return;
+          const idx = comments[itemId].findIndex(x => x.id === c.id);
+          if (idx >= 0) comments[itemId][idx] = c;
+          else comments[itemId].push(c);
+        });
+      });
+    }
+    // links（多分区归属）
+    if (data.links && typeof data.links === 'object') {
+      Object.assign(links, data.links);
+    }
+
+    saveExtra(); saveOverrides(); saveHighlights(); saveComments(); saveLinks();
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+(async () => {
+  await loadServerData();
+  if (!location.hash) location.hash = '#/';
+  render();
+})();
 </script>
 </body>
 </html>
