@@ -624,6 +624,19 @@ mark.hl.has-note{
 }
 .section-checks input{ position:absolute; opacity:0; pointer-events:none; }
 
+/* 同步状态标签 */
+.sync-status{
+  font-size: 12px;
+  font-weight: 400;
+  padding: 1px 8px;
+  border-radius: 999px;
+  margin-left: 6px;
+}
+.sync-status.ok{
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+}
+
 /* ---------- 灯箱（图片浏览器） ---------- */
 .lightbox{
   position:fixed; inset:0; z-index:200;
@@ -842,6 +855,28 @@ mark.hl.has-note{
       <button class="btn" id="upImport">导入</button>
       <input type="file" id="upFile" accept="application/json" hidden>
     </div>
+
+    <hr>
+    <div class="field" style="margin-bottom:14px;">
+      <label>☁️ GitHub 同步 <span class="hint sync-status" id="syncStatus">未配置</span></label>
+    </div>
+    <div class="field" style="margin-bottom:8px;">
+      <input id="ghOwner" type="text" placeholder="GitHub 用户名（如 yourname）" autocomplete="off">
+    </div>
+    <div class="field" style="margin-bottom:8px;">
+      <input id="ghRepo" type="text" placeholder="数据仓库名（如 archive-data）" autocomplete="off">
+    </div>
+    <div class="field" style="margin-bottom:8px;">
+      <input id="ghToken" type="password" placeholder="Fine-grained Token（Contents 读写）" autocomplete="off">
+    </div>
+    <div class="drawer-actions" style="margin-top:10px;">
+      <button class="btn primary" id="ghSave" type="button">保存并同步</button>
+      <button class="btn" id="ghPull" type="button">拉取远程</button>
+      <button class="btn" id="ghPush" type="button">立即推送</button>
+    </div>
+    <div class="drawer-tip" style="margin-top:10px;">
+      Token 只存在本机浏览器（localStorage），不写进 HTML 文件，也不会随导出备份泄露。换设备要重新填一次。
+    </div>
   </div>
 </div>
 
@@ -877,7 +912,7 @@ const SECTIONS = [
         title: '示例：这是一篇动态',
         date: '2025-01-01',
         tags: ['日常'],
-        body: '这里是正文。\n\n空一行就会自动分成新的段落。\n把这段文字换成你自己的内容就好。\n\n选中任意文字会出现「写批注」浮条，可以给句子加感想。\n\n点击正文里的标签，可以跳转到该标签下的全部内容。\n\n正文太长时会自动折叠，点「展开全文」即可展开阅读。\n\n更新时可以在「所属分区」里多选，一篇内容就能同时出现在几个分区里。\n\n首页「按时间浏览」可以跨分区按日期看全部内容，正序倒序随意切。\n\n点击图片可以进入灯箱：左右切换、手机左右滑动、点击放大、放大后拖动。',
+        body: '这里是正文。\n\n空一行就会自动分成新的段落。\n把这段文字换成你自己的内容就好。\n\n选中任意文字会出现「写批注」浮条，可以给句子加感想。\n\n点击正文里的标签，可以跳转到该标签下的全部内容。\n\n正文太长时会自动折叠，点「展开全文」即可展开阅读。\n\n更新时可以在「所属分区」里多选，一篇内容就能同时出现在几个分区里。\n\n首页「按时间浏览」可以跨分区按日期看全部内容，正序倒序随意切。\n\n点击图片可以进入灯箱：左右切换、手机左右滑动、点击放大、放大后拖动。\n\n现在支持 GitHub 同步：在「＋ 更新 → 底部」配置 Token 后，各设备改动会自动同步到私有数据仓库。',
         images: ['./images/example-1.jpg', './images/example-2.jpg']
       }
     ]
@@ -921,11 +956,20 @@ try {
   if (saved === 'asc' || saved === 'desc') sortOrder = saved;
 } catch(e){}
 
-function saveExtra(){      try{ localStorage.setItem(STORE_KEY, JSON.stringify(extra)); }catch(e){} }
-function saveOverrides(){  try{ localStorage.setItem(OVERRIDE_KEY, JSON.stringify(overrides)); }catch(e){} }
-function saveHighlights(){ try{ localStorage.setItem(HL_KEY, JSON.stringify(highlights)); }catch(e){} }
-function saveComments(){   try{ localStorage.setItem(CM_KEY, JSON.stringify(comments)); }catch(e){} }
-function saveLinks(){      try{ localStorage.setItem(LINK_KEY, JSON.stringify(links)); }catch(e){} }
+/* 同步状态标志：同步流程中调用 save* 不应触发推送 */
+let isSyncing = false;
+let pushTimer = null;
+
+function markDirty() {
+  if (isSyncing) return;
+  schedulePush();
+}
+
+function saveExtra(){      try{ localStorage.setItem(STORE_KEY, JSON.stringify(extra)); }catch(e){} markDirty(); }
+function saveOverrides(){  try{ localStorage.setItem(OVERRIDE_KEY, JSON.stringify(overrides)); }catch(e){} markDirty(); }
+function saveHighlights(){ try{ localStorage.setItem(HL_KEY, JSON.stringify(highlights)); }catch(e){} markDirty(); }
+function saveComments(){   try{ localStorage.setItem(CM_KEY, JSON.stringify(comments)); }catch(e){} markDirty(); }
+function saveLinks(){      try{ localStorage.setItem(LINK_KEY, JSON.stringify(links)); }catch(e){} markDirty(); }
 function saveSortOrder(){  try{ localStorage.setItem(SORT_KEY, sortOrder); }catch(e){} }
 
 /* =========================================================
@@ -1804,6 +1848,7 @@ function openUpdate(editItemId) {
     $('#upReset').classList.add('hidden');
   }
 
+  updateSyncStatus();
   $('#updatePanel').classList.remove('hidden');
 }
 function closeUpdate() { $('#updatePanel').classList.add('hidden'); }
@@ -1984,7 +2029,7 @@ function importExtra(e) {
 }
 
 /* =========================================================
- *  ⑮  灯箱：图片浏览器（左右切换 / 滑动 / 缩放 / 拖动）
+ *  ⑮  灯箱：图片浏览器
  * ========================================================= */
 const lbEls = {
   box: document.getElementById('lightbox'),
@@ -2090,7 +2135,6 @@ function lbToggleZoom(clientX, clientY) {
   applyLbTransform();
 }
 
-/* 拖动开始 */
 lbEls.stage.addEventListener('pointerdown', e => {
   if (e.button !== undefined && e.button !== 0) return;
   lb.dragging = true;
@@ -2105,7 +2149,6 @@ lbEls.stage.addEventListener('pointerdown', e => {
   lbEls.img.classList.add('dragging');
 });
 
-/* 拖动中 */
 lbEls.stage.addEventListener('pointermove', e => {
   if (!lb.dragging) return;
   const dx = e.clientX - lb.downX;
@@ -2119,7 +2162,6 @@ lbEls.stage.addEventListener('pointermove', e => {
   }
 });
 
-/* 拖动结束 */
 function lbEndDrag(e) {
   if (!lb.dragging) return;
   lb.dragging = false;
@@ -2129,13 +2171,11 @@ function lbEndDrag(e) {
   const dy = e.clientY - lb.downY;
   const dt = Date.now() - lb.downTime;
 
-  /* 快速点击图片 → 切换缩放 */
   if (!lb.moved && dt < 400 && lb.downOnImg) {
     lbToggleZoom(e.clientX, e.clientY);
     return;
   }
 
-  /* 未放大时，水平滑动 → 切换图片 */
   if (lb.zoom === 1 && Math.abs(dx) > 60 && Math.abs(dy) < 150 && lb.imgs.length > 1) {
     lbGo(dx < 0 ? 1 : -1);
   }
@@ -2144,17 +2184,14 @@ function lbEndDrag(e) {
 lbEls.stage.addEventListener('pointerup', lbEndDrag);
 lbEls.stage.addEventListener('pointercancel', lbEndDrag);
 
-/* 按钮 */
 lbEls.prev.addEventListener('click', () => lbGo(-1));
 lbEls.next.addEventListener('click', () => lbGo(1));
 lbEls.close.addEventListener('click', closeLightbox);
 
-/* 点击背景关闭 */
 lbEls.box.addEventListener('click', e => {
   if (e.target === lbEls.box) closeLightbox();
 });
 
-/* 点击文章图片 → 打开灯箱 */
 document.addEventListener('click', e => {
   const img = e.target.closest('.gallery img');
   if (!img) return;
@@ -2165,7 +2202,279 @@ document.addEventListener('click', e => {
 });
 
 /* =========================================================
- *  ⑯  事件绑定
+ *  ⑯  GitHub 同步（私有数据仓库）
+ * ========================================================= */
+const GH_KEYS = {
+  owner: 'gh-owner',
+  repo: 'gh-repo',
+  filePath: 'gh-filepath',
+  branch: 'gh-branch',
+  token: 'gh-token'
+};
+
+function getGhConfig() {
+  return {
+    owner: localStorage.getItem(GH_KEYS.owner) || '',
+    repo: localStorage.getItem(GH_KEYS.repo) || 'archive-data',
+    filePath: localStorage.getItem(GH_KEYS.filePath) || 'archive-backup.json',
+    branch: localStorage.getItem(GH_KEYS.branch) || 'main',
+    token: localStorage.getItem(GH_KEYS.token) || ''
+  };
+}
+
+function isSyncConfigured() {
+  const gh = getGhConfig();
+  return !!(gh.owner && gh.token);
+}
+
+function decodeBase64(str) {
+  const clean = String(str || '').replace(/\s/g, '');
+  const binary = atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+function encodeBase64(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+function updateSyncStatus() {
+  const el = document.getElementById('syncStatus');
+  if (!el) return;
+  const gh = getGhConfig();
+  if (gh.owner && gh.token) {
+    el.textContent = `已配置 · ${gh.owner}/${gh.repo}`;
+    el.classList.add('ok');
+  } else {
+    el.textContent = '未配置';
+    el.classList.remove('ok');
+  }
+  const ownerEl = document.getElementById('ghOwner');
+  const repoEl  = document.getElementById('ghRepo');
+  const tokenEl = document.getElementById('ghToken');
+  if (ownerEl) ownerEl.value = gh.owner;
+  if (repoEl)  repoEl.value  = gh.repo;
+  if (tokenEl) {
+    tokenEl.value = '';
+    tokenEl.placeholder = gh.token
+      ? '（已保存，留空则不修改）'
+      : 'Fine-grained Token（Contents 读写）';
+  }
+}
+
+function mergeServerData(data) {
+  if (!data || typeof data !== 'object') return;
+
+  if (Array.isArray(data.extra)) {
+    data.extra.forEach(x => {
+      if (!x || !x.item || !x.item.id) return;
+      const idx = extra.findIndex(e => e.item?.id === x.item.id);
+      if (idx >= 0) extra[idx] = x;
+      else extra.push(x);
+    });
+  }
+  if (data.overrides && typeof data.overrides === 'object') {
+    Object.assign(overrides, data.overrides);
+  }
+  if (data.highlights && typeof data.highlights === 'object') {
+    Object.keys(data.highlights).forEach(itemId => {
+      if (!Array.isArray(data.highlights[itemId])) return;
+      if (!highlights[itemId]) highlights[itemId] = [];
+      data.highlights[itemId].forEach(h => {
+        if (!h || !h.id) return;
+        const idx = highlights[itemId].findIndex(x => x.id === h.id);
+        if (idx >= 0) highlights[itemId][idx] = h;
+        else highlights[itemId].push(h);
+      });
+    });
+  }
+  if (data.comments && typeof data.comments === 'object') {
+    Object.keys(data.comments).forEach(itemId => {
+      if (!Array.isArray(data.comments[itemId])) return;
+      if (!comments[itemId]) comments[itemId] = [];
+      data.comments[itemId].forEach(c => {
+        if (!c || !c.id) return;
+        const idx = comments[itemId].findIndex(x => x.id === c.id);
+        if (idx >= 0) comments[itemId][idx] = c;
+        else comments[itemId].push(c);
+      });
+    });
+  }
+  if (data.links && typeof data.links === 'object') {
+    Object.assign(links, data.links);
+  }
+
+  saveExtra(); saveOverrides(); saveHighlights(); saveComments(); saveLinks();
+}
+
+async function loadServerData() {
+  const gh = getGhConfig();
+
+  /* 已配置 GH：从私有数据仓库拉取 */
+  if (gh.owner && gh.token) {
+    isSyncing = true;
+    try {
+      const url = `https://api.github.com/repos/${gh.owner}/${gh.repo}/contents/${gh.filePath}?ref=${gh.branch}`;
+      const res = await fetch(url, {
+        headers: {
+          'Authorization': `Bearer ${gh.token}`,
+          'Accept': 'application/vnd.github+json'
+        }
+      });
+      if (res.status === 404) return false;   // 文件还不存在，正常
+      if (!res.ok) {
+        console.warn('拉取失败', res.status);
+        return false;
+      }
+      const meta = await res.json();
+      const raw = decodeBase64(meta.content);
+      const data = JSON.parse(raw);
+      mergeServerData(data);
+      return true;
+    } catch (e) {
+      console.warn('拉取异常', e);
+      return false;
+    } finally {
+      isSyncing = false;
+    }
+  }
+
+  /* 未配置 GH：回退到同目录 JSON（旧方案） */
+  isSyncing = true;
+  try {
+    const res = await fetch('archive-backup.json', { cache: 'no-store' });
+    if (!res.ok) return false;
+    const data = await res.json();
+    mergeServerData(data);
+    return true;
+  } catch (e) {
+    return false;
+  } finally {
+    isSyncing = false;
+  }
+}
+
+async function pushServerData() {
+  const gh = getGhConfig();
+  if (!gh.owner || !gh.token) return;
+
+  const payload = { extra, overrides, highlights, comments, links };
+  const content = encodeBase64(JSON.stringify(payload, null, 2));
+
+  try {
+    /* 1. 获取当前文件 sha（存在则必须带上，用于版本校验） */
+    const getUrl = `https://api.github.com/repos/${gh.owner}/${gh.repo}/contents/${gh.filePath}?ref=${gh.branch}`;
+    const getRes = await fetch(getUrl, {
+      headers: {
+        'Authorization': `Bearer ${gh.token}`,
+        'Accept': 'application/vnd.github+json'
+      }
+    });
+
+    let sha = null;
+    if (getRes.ok) {
+      const meta = await getRes.json();
+      sha = meta.sha;
+    } else if (getRes.status !== 404) {
+      console.warn('获取 sha 失败', getRes.status);
+      return;
+    }
+
+    /* 2. PUT 写回 */
+    const putBody = {
+      message: `sync ${new Date().toISOString()}`,
+      content,
+      branch: gh.branch
+    };
+    if (sha) putBody.sha = sha;
+
+    const putRes = await fetch(
+      `https://api.github.com/repos/${gh.owner}/${gh.repo}/contents/${gh.filePath}`,
+      {
+        method: 'PUT',
+        headers: {
+          'Authorization': `Bearer ${gh.token}`,
+          'Accept': 'application/vnd.github+json',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(putBody)
+      }
+    );
+
+    if (putRes.status === 409 || putRes.status === 422) {
+      /* 远程被改过（sha 过期）：重新拉取合并，放弃本次推送 */
+      console.warn('远程更新，重新拉取合并');
+      await loadServerData();
+      return;
+    }
+
+    if (!putRes.ok) {
+      console.warn('推送失败', putRes.status, await putRes.text());
+    }
+  } catch (e) {
+    console.warn('推送异常', e);
+  }
+}
+
+function schedulePush() {
+  if (!isSyncConfigured()) return;
+  if (pushTimer) clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => {
+    pushTimer = null;
+    pushServerData();
+  }, 1500);
+}
+
+function saveSyncConfig() {
+  const owner = document.getElementById('ghOwner').value.trim();
+  const repo  = document.getElementById('ghRepo').value.trim() || 'archive-data';
+  const tokenInput = document.getElementById('ghToken').value.trim();
+  const existingToken = localStorage.getItem(GH_KEYS.token) || '';
+  const token = tokenInput || existingToken;
+
+  if (!owner) { alert('请填写 GitHub 用户名'); return; }
+  if (!token)  { alert('请填写 Token'); return; }
+
+  localStorage.setItem(GH_KEYS.owner, owner);
+  localStorage.setItem(GH_KEYS.repo, repo);
+  localStorage.setItem(GH_KEYS.token, token);
+  localStorage.setItem(GH_KEYS.filePath, 'archive-backup.json');
+  localStorage.setItem(GH_KEYS.branch, 'main');
+
+  document.getElementById('ghToken').value = '';
+  updateSyncStatus();
+
+  loadServerData().then(ok => {
+    render();
+    if (ok) {
+      alert('已配置并拉取远程数据。');
+    } else {
+      alert('配置已保存，但远程文件还不存在。点击「立即推送」可以创建它。');
+    }
+  });
+}
+
+function manualPull() {
+  if (!isSyncConfigured()) { alert('请先填写并保存同步配置'); return; }
+  loadServerData().then(ok => {
+    render();
+    alert(ok ? '已拉取远程最新数据。' : '拉取失败，或远程文件还不存在。');
+  });
+}
+
+function manualPush() {
+  if (!isSyncConfigured()) { alert('请先填写并保存同步配置'); return; }
+  pushServerData().then(() => {
+    alert('已推送（如果失败，稍后可在控制台查看警告）。');
+  });
+}
+
+/* =========================================================
+ *  ⑰  事件绑定
  * ========================================================= */
 window.addEventListener('hashchange', render);
 
@@ -2178,6 +2487,11 @@ $('#upReset').addEventListener('click', resetToOriginal);
 $('#upExport').addEventListener('click', exportExtra);
 $('#upImport').addEventListener('click', () => $('#upFile').click());
 $('#upFile').addEventListener('change', importExtra);
+
+/* 同步按钮 */
+$('#ghSave').addEventListener('click', saveSyncConfig);
+$('#ghPull').addEventListener('click', manualPull);
+$('#ghPush').addEventListener('click', manualPush);
 
 document.addEventListener('change', e => {
   if (e.target.matches('#upSections input[type="checkbox"]')) {
@@ -2329,66 +2643,8 @@ document.addEventListener('keydown', e => {
 });
 
 /* =========================================================
- *  ⑯  启动（自动加载服务器上的 archive-backup.json）
+ *  ⑱  启动
  * ========================================================= */
-async function loadServerData() {
-  try {
-    const res = await fetch('archive-backup.json', { cache: 'no-store' });
-    if (!res.ok) return false;
-    const data = await res.json();
-    if (!data || typeof data !== 'object') return false;
-
-    // extra：同 item.id 用 JSON 覆盖，不同都保留
-    if (Array.isArray(data.extra)) {
-      data.extra.forEach(x => {
-        if (!x || !x.item || !x.item.id) return;
-        const idx = extra.findIndex(e => e.item?.id === x.item.id);
-        if (idx >= 0) extra[idx] = x;
-        else extra.push(x);
-      });
-    }
-    // overrides
-    if (data.overrides && typeof data.overrides === 'object') {
-      Object.assign(overrides, data.overrides);
-    }
-    // highlights
-    if (data.highlights && typeof data.highlights === 'object') {
-      Object.keys(data.highlights).forEach(itemId => {
-        if (!Array.isArray(data.highlights[itemId])) return;
-        if (!highlights[itemId]) highlights[itemId] = [];
-        data.highlights[itemId].forEach(h => {
-          if (!h || !h.id) return;
-          const idx = highlights[itemId].findIndex(x => x.id === h.id);
-          if (idx >= 0) highlights[itemId][idx] = h;
-          else highlights[itemId].push(h);
-        });
-      });
-    }
-    // comments
-    if (data.comments && typeof data.comments === 'object') {
-      Object.keys(data.comments).forEach(itemId => {
-        if (!Array.isArray(data.comments[itemId])) return;
-        if (!comments[itemId]) comments[itemId] = [];
-        data.comments[itemId].forEach(c => {
-          if (!c || !c.id) return;
-          const idx = comments[itemId].findIndex(x => x.id === c.id);
-          if (idx >= 0) comments[itemId][idx] = c;
-          else comments[itemId].push(c);
-        });
-      });
-    }
-    // links（多分区归属）
-    if (data.links && typeof data.links === 'object') {
-      Object.assign(links, data.links);
-    }
-
-    saveExtra(); saveOverrides(); saveHighlights(); saveComments(); saveLinks();
-    return true;
-  } catch (e) {
-    return false;
-  }
-}
-
 (async () => {
   await loadServerData();
   if (!location.hash) location.hash = '#/';
