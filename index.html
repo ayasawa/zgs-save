@@ -791,6 +791,52 @@ mark.hl.has-note{
   opacity: 1;
 }
 
+/* ---------- 滚动按钮（回到顶部 / 到底部） ---------- */
+.scroll-btns{
+  position: fixed;
+  right: 18px;
+  bottom: 82px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 84;
+  pointer-events: none;
+}
+.scroll-btn{
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 12px rgba(120,90,80,.18);
+  transition: opacity .25s, transform .25s, border-color .18s, color .18s;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(6px);
+  -webkit-tap-highlight-color: transparent;
+  padding: 0;
+  font-family: inherit;
+}
+.scroll-btn.show{
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+.scroll-btn:hover{
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.scroll-btn:active{
+  transform: scale(.92);
+}
+
 /* ---------- 移动端 ---------- */
 @media (max-width:900px){
   .post-layout{ display: block; }
@@ -850,6 +896,8 @@ mark.hl.has-note{
   .fab{ right: 14px; bottom: 18px; width: 48px; height: 48px; font-size: 18px; }
   .sel-toolbar.bottom{ bottom: 78px; }
   .note-pop.bottom{ bottom: 12px; left: 12px; right: 12px; }
+  .scroll-btns{ right: 14px; bottom: 74px; }
+  .scroll-btn{ width: 40px; height: 40px; font-size: 16px; }
 }
 </style>
 </head>
@@ -975,6 +1023,12 @@ mark.hl.has-note{
   🖍️
 </button>
 
+<!-- ============ 滚动按钮 ============ -->
+<div class="scroll-btns" id="scrollBtns">
+  <button class="scroll-btn" id="btnScrollTop" type="button" aria-label="回到顶部" title="回到顶部">↑</button>
+  <button class="scroll-btn" id="btnScrollBottom" type="button" aria-label="到底部" title="到底部">↓</button>
+</div>
+
 <script>
 /* =========================================================
  *  ①  站点信息
@@ -996,7 +1050,7 @@ const SECTIONS = [
         title: '示例：这是一篇动态',
         date: '2025-01-01',
         tags: ['日常'],
-        body: '这里是正文。\n\n空一行就会自动分成新的段落。\n把这段文字换成你自己的内容就好。\n\n选中任意文字会出现「写批注」浮条，可以给句子加感想。\n\n点击正文里的标签，可以跳转到该标签下的全部内容。\n\n正文太长时会自动折叠，点「展开全文」即可展开阅读。\n\n更新时可以在「所属分区」里多选，一篇内容就能同时出现在几个分区里。\n\n首页「按时间浏览」可以跨分区按日期看全部内容，正序倒序随意切。\n\n点击图片可以进入灯箱：左右切换、手机左右滑动、点击放大、放大后拖动。\n\n现在支持 GitHub 同步：在「＋ 更新 → 底部」配置 Token 后，各设备改动会自动同步到私有数据仓库。\n\n右下角新增 🖍️ 悬浮按钮：点一下进入划线模式，手机上选中文字后浮条和批注面板都会固定在屏幕底部，不再被系统复制菜单挡住。',
+        body: '这里是正文。\n\n空一行就会自动分成新的段落。\n把这段文字换成你自己的内容就好。\n\n选中任意文字会出现「写批注」浮条，可以给句子加感想。\n\n点击正文里的标签，可以跳转到该标签下的全部内容。\n\n正文太长时会自动折叠，点「展开全文」即可展开阅读。\n\n更新时可以在「所属分区」里多选，一篇内容就能同时出现在几个分区里。\n\n首页「按时间浏览」可以跨分区按日期看全部内容，正序倒序随意切。\n\n点击图片可以进入灯箱：左右切换、手机左右滑动、点击放大、放大后拖动。\n\n现在支持 GitHub 同步：在「＋ 更新 → 底部」配置 Token 后，各设备改动会自动同步到私有数据仓库。\n\n右下角新增 🖍️ 悬浮按钮：点一下进入划线模式，手机上选中文字后浮条和批注面板都会固定在屏幕底部，不再被系统复制菜单挡住。\n\n右上角还有 ↑ 回到顶部 / ↓ 到底部两个小圆按钮，滚过一段距离后自动出现。',
         images: ['./images/example-1.jpg', './images/example-2.jpg']
       }
     ]
@@ -1306,6 +1360,7 @@ function render() {
 
   hideSearch();
   window.scrollTo({ top: 0, behavior: 'auto' });
+  updateScrollBtns();
 }
 
 /* ---------- 首页 ---------- */
@@ -1855,7 +1910,6 @@ function toggleDrawMode() {
     const tip = fab.querySelector('.fab-tip');
     if (tip) tip.textContent = drawMode ? '退出划线' : '划线模式';
   }
-  /* 切换模式时清理现有浮条 */
   hideSelToolbar();
   pendingSel = null;
   if (drawSelTimer) { clearTimeout(drawSelTimer); drawSelTimer = null; }
@@ -2608,7 +2662,50 @@ function manualPush() {
 }
 
 /* =========================================================
- *  ⑰  事件绑定
+ *  ⑰  滚动按钮（回到顶部 / 到底部）
+ * ========================================================= */
+const btnScrollTop = document.getElementById('btnScrollTop');
+const btnScrollBottom = document.getElementById('btnScrollBottom');
+
+function updateScrollBtns() {
+  if (!btnScrollTop || !btnScrollBottom) return;
+
+  const scrolled = window.scrollY || document.documentElement.scrollTop || 0;
+  const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+
+  /* 页面不够长，两个按钮都隐藏 */
+  if (maxScroll < 120) {
+    btnScrollTop.classList.remove('show');
+    btnScrollBottom.classList.remove('show');
+    return;
+  }
+
+  /* 滚过 280px 显示「回到顶部」 */
+  if (scrolled > 280) btnScrollTop.classList.add('show');
+  else btnScrollTop.classList.remove('show');
+
+  /* 距离底部还有 280px 以上，显示「到底部」 */
+  if (maxScroll - scrolled > 280) btnScrollBottom.classList.add('show');
+  else btnScrollBottom.classList.remove('show');
+}
+
+if (btnScrollTop) {
+  btnScrollTop.addEventListener('click', () => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+}
+if (btnScrollBottom) {
+  btnScrollBottom.addEventListener('click', () => {
+    const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+    window.scrollTo({ top: maxScroll, behavior: 'smooth' });
+  });
+}
+
+window.addEventListener('scroll', updateScrollBtns, { passive: true });
+window.addEventListener('resize', updateScrollBtns);
+
+/* =========================================================
+ *  ⑱  事件绑定
  * ========================================================= */
 window.addEventListener('hashchange', render);
 
@@ -2675,6 +2772,7 @@ document.addEventListener('click', e => {
     if (!body) return;
     const collapsed = body.classList.toggle('collapsed');
     e.target.textContent = collapsed ? '展开全文 ↓' : '收起 ↑';
+    updateScrollBtns();
   }
 });
 
@@ -2686,7 +2784,7 @@ document.addEventListener('click', e => {
   }
 });
 
-/* 选中文字 → 显示浮条（划线模式下不触发，由 selectionchange 接管） */
+/* 选中文字 → 显示浮条（划线模式下不触发） */
 document.addEventListener('mouseup', e => {
   if (!lbEls.box.classList.contains('hidden')) return;
   if (drawMode) return;
@@ -2785,12 +2883,13 @@ document.addEventListener('keydown', e => {
 });
 
 /* =========================================================
- *  ⑱  启动
+ *  ⑲  启动
  * ========================================================= */
 (async () => {
   await loadServerData();
   if (!location.hash) location.hash = '#/';
   render();
+  updateScrollBtns();
 })();
 </script>
 </body>
